@@ -103,10 +103,11 @@ A conexão pode ser trocada com a variável `MONGO_URI`.
 ## Testes
 
 ```bash
-pytest
+pytest                                            # todos (precisa do MongoDB)
+pytest tests/test_models.py tests/test_stats.py   # só os de unidade, sem banco
 ```
 
-São 25 testes com **pytest**, rodando contra um MongoDB de verdade (`TEST_MONGO_URI`, padrão `mongodb://localhost:27017`). Cada execução usa um banco próprio, apagado no final. Eles cobrem validação de peso por categoria, partidas entre categorias diferentes, tabela de pontos com desempate, empate total, ranking por tempo ignorando voltas inválidas e estatísticas de carreira.
+São 46 testes com **pytest**. Os de unidade validam os modelos Pydantic (limite de peso por categoria, datas do evento, placar e tempo fora da faixa) e a classificação com empate, sem precisar de banco. Os de integração rodam contra um MongoDB de verdade (`TEST_MONGO_URI`, padrão `mongodb://localhost:27017`). Cada execução usa um banco próprio, apagado no final. Eles cobrem validação de peso por categoria, partidas entre categorias diferentes, tabela de pontos com desempate, empate total, ranking por tempo ignorando voltas inválidas e estatísticas de carreira.
 
 No GitHub Actions, o CI roda lint e formatação (ruff), os testes contra um MongoDB 8.0 e o build da imagem Docker.
 
@@ -122,7 +123,7 @@ A **Flask + MongoDB** API to run robotics competitions: robots by weight class, 
 - Sumo: 3 points per win, 1 per draw, tie-break by round difference then wins; full ties share the position
 - Line follower: best valid lap counts (off-track runs are ignored)
 - Career stats per robot, Pydantic validation, JSON errors, CORS for the web dashboard
-- 25 pytest tests against a real MongoDB 8.0 in GitHub Actions, plus ruff and a Docker build
+- 46 pytest tests (unit tests for models and ranking, integration tests against a real MongoDB 8.0 in GitHub Actions), plus ruff and a Docker build
 
 Run with `docker compose up --build -d` and load sample data with `docker compose exec api flask --app robotica seed`.
 
