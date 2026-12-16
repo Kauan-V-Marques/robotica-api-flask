@@ -8,7 +8,7 @@ from pymongo import ReturnDocument
 from robotica.db import get_db, object_id
 from robotica.errors import BusinessRule, NotFound
 from robotica.json_provider import to_api
-from robotica.models import CATEGORIES, RobotIn, RobotPatch
+from robotica.models import CATEGORIES, RobotIn, RobotPatch, require_category
 from robotica.stats import robot_stats_pipeline
 
 bp = Blueprint("robots", __name__, url_prefix="/api/robots")
@@ -25,7 +25,7 @@ def find_robot(robot_id: str) -> dict:
 def list_robots():
     query = {}
     if category := request.args.get("category"):
-        query["category"] = category
+        query["category"] = require_category(category)
     if team := request.args.get("team"):
         query["team"] = team
     robots = get_db().robots.find(query).sort([("team", 1), ("name", 1)])

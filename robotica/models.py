@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from robotica.errors import ApiError
+
 # Modo "partidas": confronto direto, vitória vale 3 pontos e empate 1 (sumô).
 # Modo "tempo": cada robô faz tomadas de tempo e vale a melhor (seguidor de linha).
 CATEGORIES: dict[str, dict] = {
@@ -16,6 +18,13 @@ CATEGORIES: dict[str, dict] = {
 
 Category = Literal["sumo_3kg", "sumo_500g", "sumo_100g", "seguidor_de_linha"]
 Round = Literal["classificatoria", "oitavas", "quartas", "semifinal", "final"]
+
+
+def require_category(value: str) -> str:
+    """Valida o código de categoria recebido na query string."""
+    if value not in CATEGORIES:
+        raise ApiError("Informe uma categoria válida.", {"allowed": list(CATEGORIES)})
+    return value
 
 
 class StrictModel(BaseModel):

@@ -147,3 +147,10 @@ def test_seed_command_loads_sample_competition(app):
 
     assert "Competicao de exemplo criada" in result.output
     assert app.extensions["mongo_db"].robots.count_documents({}) == 10
+
+
+def test_matches_listing_rejects_unknown_category(client, event):
+    response = client.get(f"/api/events/{event['id']}/matches?category=voador")
+
+    assert response.status_code == 400
+    assert "sumo_3kg" in response.get_json()["details"]["allowed"]

@@ -7,7 +7,7 @@ from flask import Blueprint, request
 from robotica.db import get_db, object_id
 from robotica.errors import BusinessRule, NotFound
 from robotica.json_provider import to_api
-from robotica.models import CATEGORIES, EventIn, MatchIn, RunIn
+from robotica.models import CATEGORIES, EventIn, MatchIn, RunIn, require_category
 from robotica.routes.robots import find_robot
 
 bp = Blueprint("events", __name__, url_prefix="/api/events")
@@ -99,7 +99,7 @@ def list_matches(event_id: str):
     event = find_event(event_id)
     query = {"event_id": event["_id"]}
     if category := request.args.get("category"):
-        query["category"] = category
+        query["category"] = require_category(category)
     pipeline = [
         {"$match": query},
         {"$sort": {"played_at": 1}},

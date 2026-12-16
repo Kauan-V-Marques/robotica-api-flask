@@ -50,6 +50,13 @@ def test_list_filters_by_category(client, make_robot):
     assert [r["id"] for r in robots] == [line["id"]]
 
 
+def test_list_rejects_unknown_category(client):
+    response = client.get("/api/robots?category=voador")
+
+    assert response.status_code == 400
+    assert "seguidor_de_linha" in response.get_json()["details"]["allowed"]
+
+
 def test_malformed_or_missing_id_returns_404(client):
     assert client.get("/api/robots/123").status_code == 404
     assert client.get("/api/robots/64b7f0f0f0f0f0f0f0f0f0f0").status_code == 404
