@@ -1,0 +1,489 @@
+openapi: 3.0.3
+info:
+  title: Robotics Competition API
+  version: 1.1.0
+  description: |
+    Robots by weight class, sumo matches, line-follower timed runs and rankings
+    computed with MongoDB aggregation pipelines.
+
+    Every error uses the same JSON body: `{"error": "...", "status": 400, "details": ...}`.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:8000
+tags:
+  - name: robots
+  - name: events
+  - name: ranking
+  - name: ops
+
+paths:
+  /health:
+    get:
+      tags: [ops]
+      summary: Liveness and database check
+      responses:
+        "200":
+          description: API and MongoDB are up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: MongoDB is unreachable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /api/openapi.yaml:
+    get:
+      tags: [ops]
+      summary: This OpenAPI document
+      responses:
+        "200":
+          description: OpenAPI 3 specification (YAML)
+          content:
+            application/yaml: {}
+
+  /api/robots/categories:
+    get:
+      tags: [robots]
+      summary: Categories with weight limit and competition mode
+      responses:
+        "200":
+          description: All categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Category" }
+
+  /api/robots:
+    get:
+      tags: [robots]
+      summary: List robots (sorted by team, then name)
+      parameters:
+        - { $ref: "#/components/parameters/CategoryFilter" }
+        - name: team
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Robots
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Robot" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      tags: [robots]
+      summary: Register a robot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RobotIn" }
+            example: { name: Tornado, team: Equipe Alfa, category: sumo_3kg, weight_g: 2980 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Robot" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/robots/{robot_id}:
+    parameters:
+      - { $ref: "#/components/parameters/RobotId" }
+    get:
+      tags: [robots]
+      summary: Get a robot
+      responses:
+        "200":
+          description: Robot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Robot" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [robots]
+      summary: Rename a robot or change its weight (category is immutable)
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RobotPatch" }
+      responses:
+        "200":
+          description: Updated robot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Robot" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/BusinessRule" }
+    delete:
+      tags: [robots]
+      summary: Delete a robot without matches or runs
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/BusinessRule" }
+
+  /api/robots/{robot_id}/stats:
+    parameters:
+      - { $ref: "#/components/parameters/RobotId" }
+    get:
+      tags: [robots]
+      summary: Career statistics across every event
+      responses:
+        "200":
+          description: Robot and its totals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  robot: { $ref: "#/components/schemas/Robot" }
+                  stats: { $ref: "#/components/schemas/Stats" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/events:
+    get:
+      tags: [events]
+      summary: List events (most recent first)
+      responses:
+        "200":
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Event" }
+    post:
+      tags: [events]
+      summary: Create an event
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventIn" }
+            example: { name: Copa Sorocaba, city: "Sorocaba, SP", start_date: "2026-11-14", end_date: "2026-11-15" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /api/events/{event_id}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+    get:
+      tags: [events]
+      summary: Event with a record count per category
+      responses:
+        "200":
+          description: Event summary
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Event" }
+                  - type: object
+                    properties:
+                      categories:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            name: { type: string }
+                            mode: { type: string, enum: [partidas, tempo] }
+                            records: { type: integer }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/events/{event_id}/matches:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+    get:
+      tags: [events]
+      summary: Matches in play order, with robot names
+      parameters:
+        - { $ref: "#/components/parameters/CategoryFilter" }
+      responses:
+        "200":
+          description: Matches
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Match" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [events]
+      summary: Record a sumo match (both robots in the same match-based category)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MatchIn" }
+      responses:
+        "201":
+          description: Created; `winner` is null on a draw
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Match" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/BusinessRule" }
+
+  /api/events/{event_id}/runs:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+    get:
+      tags: [events]
+      summary: Timed runs in order, with robot names
+      parameters:
+        - name: robot_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Run" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [events]
+      summary: Record a line-follower timed run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunIn" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/BusinessRule" }
+
+  /api/events/{event_id}/ranking:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+    get:
+      tags: [ranking]
+      summary: Standings of one category
+      description: |
+        Match categories: 3 points per win, 1 per draw, tie-break by round
+        difference then wins. Time categories: best valid run. Full ties share
+        the position (1, 1, 3).
+      parameters:
+        - name: category
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/CategoryCode" }
+      responses:
+        "200":
+          description: Ranking
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ranking" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  parameters:
+    RobotId:
+      name: robot_id
+      in: path
+      required: true
+      schema: { type: string, example: 6ad6f0f0f0f0f0f0f0f0f0f0 }
+    EventId:
+      name: event_id
+      in: path
+      required: true
+      schema: { type: string, example: 6ad6f0f0f0f0f0f0f0f0f0f0 }
+    CategoryFilter:
+      name: category
+      in: query
+      schema: { $ref: "#/components/schemas/CategoryCode" }
+
+  responses:
+    BadRequest:
+      description: Invalid input (malformed JSON, unknown field, value out of range, unknown category)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Resource not found (malformed ids included)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Duplicate robot name in the same team
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BusinessRule:
+      description: Well-formed request that breaks a competition rule
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error, status]
+      properties:
+        error: { type: string }
+        status: { type: integer }
+        details: {}
+    Health:
+      type: object
+      properties:
+        status: { type: string, enum: [healthy, unhealthy] }
+        database: { type: string, enum: [ok, unreachable] }
+        version: { type: string }
+    CategoryCode:
+      type: string
+      enum: [sumo_3kg, sumo_500g, sumo_100g, seguidor_de_linha]
+    Category:
+      type: object
+      properties:
+        code: { $ref: "#/components/schemas/CategoryCode" }
+        name: { type: string }
+        max_weight_g: { type: integer }
+        mode: { type: string, enum: [partidas, tempo] }
+    RobotIn:
+      type: object
+      additionalProperties: false
+      required: [name, team, category, weight_g]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 60 }
+        team: { type: string, minLength: 2, maxLength: 60 }
+        category: { $ref: "#/components/schemas/CategoryCode" }
+        weight_g: { type: integer, minimum: 1, description: "Must not exceed the category limit" }
+    RobotPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 2, maxLength: 60 }
+        weight_g: { type: integer, minimum: 1 }
+    Robot:
+      allOf:
+        - { $ref: "#/components/schemas/RobotIn" }
+        - type: object
+          properties:
+            id: { type: string }
+            created_at: { type: string, format: date-time }
+    Stats:
+      type: object
+      properties:
+        played: { type: integer }
+        wins: { type: integer }
+        draws: { type: integer }
+        losses: { type: integer }
+        rounds_for: { type: integer }
+        rounds_against: { type: integer }
+        win_rate: { type: number, nullable: true }
+    EventIn:
+      type: object
+      additionalProperties: false
+      required: [name, city, start_date, end_date]
+      properties:
+        name: { type: string, minLength: 3, maxLength: 100 }
+        city: { type: string, minLength: 2, maxLength: 80 }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+    Event:
+      allOf:
+        - { $ref: "#/components/schemas/EventIn" }
+        - type: object
+          properties:
+            id: { type: string }
+    MatchIn:
+      type: object
+      additionalProperties: false
+      required: [robot_a, robot_b, score_a, score_b]
+      properties:
+        robot_a: { type: string }
+        robot_b: { type: string }
+        round:
+          type: string
+          enum: [classificatoria, oitavas, quartas, semifinal, final]
+          default: classificatoria
+        score_a: { type: integer, minimum: 0, maximum: 3 }
+        score_b: { type: integer, minimum: 0, maximum: 3 }
+    Match:
+      type: object
+      properties:
+        id: { type: string }
+        event_id: { type: string }
+        category: { $ref: "#/components/schemas/CategoryCode" }
+        round: { type: string }
+        robot_a: { type: string }
+        robot_b: { type: string }
+        robot_a_name: { type: string }
+        robot_b_name: { type: string }
+        score_a: { type: integer }
+        score_b: { type: integer }
+        winner: { type: string, nullable: true }
+        played_at: { type: string, format: date-time }
+    RunIn:
+      type: object
+      additionalProperties: false
+      required: [robot_id, time_ms]
+      properties:
+        robot_id: { type: string }
+        time_ms: { type: integer, minimum: 1, maximum: 600000 }
+        valid: { type: boolean, default: true, description: "false when the robot left the track" }
+    Run:
+      type: object
+      properties:
+        id: { type: string }
+        event_id: { type: string }
+        category: { $ref: "#/components/schemas/CategoryCode" }
+        robot_id: { type: string }
+        robot_name: { type: string }
+        time_ms: { type: integer }
+        valid: { type: boolean }
+        run_at: { type: string, format: date-time }
+    Ranking:
+      type: object
+      properties:
+        event:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+        category: { $ref: "#/components/schemas/Category" }
+        ranking:
+          type: array
+          items:
+            type: object
+            properties:
+              position: { type: integer }
+              robot_id: { type: string }
+              robot: { type: string }
+              team: { type: string }
+              points: { type: integer, description: "Match categories only" }
+              played: { type: integer }
+              wins: { type: integer }
+              draws: { type: integer }
+              losses: { type: integer }
+              rounds_for: { type: integer }
+              rounds_against: { type: integer }
+              round_diff: { type: integer }
+              best_ms: { type: integer, description: "Time categories only" }
+              average_ms: { type: integer }
+              valid_runs: { type: integer }

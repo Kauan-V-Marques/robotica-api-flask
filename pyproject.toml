@@ -1,8 +1,20 @@
 [project]
 name = "robotica-api"
 version = "1.1.0"
-description = "API de competicoes de robotica: robos, eventos, partidas, tomadas de tempo e ranking (Flask + MongoDB)"
+description = "Robotics competition API: robots, events, sumo matches, line-follower runs and rankings (Flask + MongoDB)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kauan Victor Marques" }]
 requires-python = ">=3.11"
+keywords = ["flask", "mongodb", "aggregation", "robotics", "rest-api"]
+classifiers = [
+    "Framework :: Flask",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
 dependencies = [
     "flask>=3.1,<4",
     "flask-cors>=5,<7",
@@ -13,25 +25,44 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8,<9",
+    "pytest-cov>=5",
+    "pyyaml>=6",
     "ruff>=0.8",
 ]
 server = [
     "gunicorn>=23,<24",
 ]
 
+[project.urls]
+Repository = "https://github.com/Kauan-V-Marques/robotica-api-flask"
+Dashboard = "https://github.com/Kauan-V-Marques/ranking-robotica-web"
+
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["robotica*"]
 
+[tool.setuptools.package-data]
+robotica = ["openapi.yaml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["robotica"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.ruff]
 line-length = 110
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4", "PIE", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Portuguese accents in messages and comments are intentional

@@ -2,8 +2,9 @@
 
 import logging
 import os
+from importlib import resources
 
-from flask import Flask
+from flask import Flask, Response
 from flask_cors import CORS
 from pymongo.errors import PyMongoError
 
@@ -73,5 +74,11 @@ def create_app(config: dict | None = None) -> Flask:
             log.warning("health check failed: %s", error)
             return {"status": "unhealthy", "database": "unreachable", "version": __version__}, 503
         return {"status": "healthy", "database": "ok", "version": __version__}
+
+    @app.get("/api/openapi.yaml")
+    def openapi_spec():
+        """OpenAPI 3 description of every endpoint (open it in Swagger Editor or Postman)."""
+        spec = resources.files("robotica").joinpath("openapi.yaml").read_text(encoding="utf-8")
+        return Response(spec, mimetype="application/yaml")
 
     return app
