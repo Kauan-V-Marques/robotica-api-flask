@@ -1,0 +1,22 @@
+# Render Blueprint: New → Blueprint → pick this repository (free plan).
+# MONGO_URI is asked for during the setup (sync: false) and never stored in the repository.
+services:
+  - type: web
+    name: robotica-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      # No shell on the free plan: load the fictional sample competition on the first start
+      # (only while the database is empty, so real data is never touched)
+      - key: SEED_ON_START
+        value: "true"
+      - key: CORS_ORIGINS
+        value: https://kauan-v-marques.github.io
+      - key: LOG_LEVEL
+        value: INFO

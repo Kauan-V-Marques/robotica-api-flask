@@ -18,6 +18,7 @@ services:
       MONGO_URI: mongodb://mongo:27017/robotica
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SEED_ON_START: ${SEED_ON_START:-false}
     ports:
       - "8000:8000"
     depends_on:

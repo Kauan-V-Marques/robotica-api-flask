@@ -12,7 +12,7 @@ from robotica import db, observability
 from robotica.errors import register_error_handlers
 from robotica.json_provider import MongoJSONProvider
 from robotica.routes import analytics, events, ranking, robots
-from robotica.seed import register_seed_command
+from robotica.seed import register_seed_command, seed_if_empty
 
 __version__ = "1.2.0"
 
@@ -25,6 +25,13 @@ def _cors_origins(raw: str) -> str | list[str]:
     if not origins or origins == ["*"]:
         return "*"
     return origins
+
+
+def _flag(value: object) -> bool:
+    """Boolean setting from the environment: ``1``, ``true``, ``yes`` or ``on`` (any case)."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _configure_logging(level: str) -> None:
@@ -41,6 +48,7 @@ def create_app(config: dict | None = None) -> Flask:
     - ``MONGO_URI``: connection string, database name included
     - ``CORS_ORIGINS``: ``*`` (default) or a comma-separated list of allowed origins
     - ``LOG_LEVEL``: ``INFO`` by default
+    - ``SEED_ON_START``: ``true`` loads the sample competition at startup when the database is empty
     """
     app = Flask(__name__)
     app.json = MongoJSONProvider(app)
@@ -48,6 +56,7 @@ def create_app(config: dict | None = None) -> Flask:
         MONGO_URI=os.environ.get("MONGO_URI", "mongodb://localhost:27017/robotica"),
         CORS_ORIGINS=os.environ.get("CORS_ORIGINS", "*"),
         LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO"),
+        SEED_ON_START=os.environ.get("SEED_ON_START", "false"),
     )
     if config:
         app.config.update(config)
@@ -62,6 +71,8 @@ def create_app(config: dict | None = None) -> Flask:
     )
 
     db.init_app(app)
+    if _flag(app.config["SEED_ON_START"]):
+        seed_if_empty(app.extensions["mongo_db"])
     observability.init_app(app, __version__)
     register_error_handlers(app)
     register_seed_command(app)

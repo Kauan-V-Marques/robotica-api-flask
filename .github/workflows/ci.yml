@@ -124,3 +124,26 @@ jobs:
           curl --fail --silent --output runs.parquet "http://localhost:8000/api/events/$event/export/runs?format=parquet"
           head -c 4 runs.parquet | grep -q PAR1
           curl --fail --silent http://localhost:8000/metrics | grep -E '^(robotica_database_up 1|http_requests_total)'
+
+      - name: Smoke test the Render setup (PORT from the host + auto-seed on an empty database)
+        run: |
+          docker run -d --name api-render --network ci -p 10000:10000 \
+            -e PORT=10000 -e SEED_ON_START=true \
+            -e CORS_ORIGINS=https://kauan-v-marques.github.io \
+            -e MONGO_URI=mongodb://mongo:27017/robotica_render robotica-api:ci
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' api-render)
+            [ "$status" = "healthy" ] && break
+            sleep 2
+          done
+          docker logs api-render
+          test "$(docker inspect --format '{{.State.Health.Status}}' api-render)" = healthy
+          # Both gunicorn workers ran the auto-seed: exactly one sample event, never two
+          curl --fail --silent --dump-header headers.txt --output events.json \
+            -H 'Origin: https://kauan-v-marques.github.io' http://localhost:10000/api/events
+          python3 -c "import json; events = json.load(open('events.json')); assert len(events) == 1, events"
+          grep -i '^access-control-allow-origin: https://kauan-v-marques.github.io' headers.txt
+          docker restart api-render
+          sleep 10
+          curl --fail --silent --retry 10 --retry-all-errors --retry-delay 2 http://localhost:10000/api/events \
+            | python3 -c "import json, sys; assert len(json.load(sys.stdin)) == 1"

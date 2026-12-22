@@ -110,3 +110,15 @@ def test_cors_allows_only_configured_origin(mongo_uri):
 
     assert allowed.headers.get("Access-Control-Allow-Origin") == "https://painel.example"
     assert "Access-Control-Allow-Origin" not in other.headers
+
+
+def test_cors_accepts_the_github_pages_dashboard(mongo_uri):
+    """The value used in render.yaml: the Origin header of a GitHub Pages site has no path."""
+    origin = "https://kauan-v-marques.github.io"
+    app = create_app({"TESTING": True, "MONGO_URI": mongo_uri, "CORS_ORIGINS": origin})
+
+    response = app.test_client().get("/api/events", headers={"Origin": origin})
+    app.extensions["mongo_client"].close()
+
+    assert response.headers.get("Access-Control-Allow-Origin") == origin
+    assert "X-Total-Count" in response.headers.get("Access-Control-Expose-Headers", "")

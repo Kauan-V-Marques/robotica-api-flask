@@ -28,6 +28,7 @@ The web dashboard that consumes this API lives in
 - [API](#api)
 - [Observability](#observability)
 - [Getting started](#getting-started)
+- [Deploy for free (Render + MongoDB Atlas)](#deploy-for-free-render--mongodb-atlas)
 - [Configuration](#configuration)
 - [Tests and quality](#tests-and-quality)
 - [Project structure](#project-structure)
@@ -270,6 +271,60 @@ make run            # flask --app robotica run --debug  ->  http://localhost:500
 Parquet export needs the optional `export` extra (`pip install -e ".[export]"`); the Docker image
 already includes it. Run `make` with no arguments to list every target (`lint`, `format`, `test`, `coverage`, `up`, ...).
 
+## Deploy for free (Render + MongoDB Atlas)
+
+The repository ships a [`render.yaml`](render.yaml) Blueprint, so a live copy of the API costs nothing
+and takes about ten minutes on the free tiers of both services.
+
+**1. MongoDB Atlas (free M0 cluster)**
+
+1. Sign up at [mongodb.com/cloud/atlas](https://www.mongodb.com/cloud/atlas/register) and click
+   **Create** → choose **M0 (Free)**, provider **AWS** and region **Oregon (us-west-2)**, next to the
+   Render region set in `render.yaml` → **Create Deployment**.
+2. **Security → Database Access** → **Add New Database User** → *Password* authentication, pick a username,
+   click **Autogenerate Secure Password** and copy it → role **Read and write to any database** →
+   **Add User**.
+3. **Security → Network Access** → **Add IP Address** → **Allow Access from Anywhere** (`0.0.0.0/0`) →
+   **Confirm**. Render's free plan has no static outbound IP, so there is no narrower range to add;
+   the database user and its strong password are what protect the cluster.
+4. **Clusters** → **Connect** → **Drivers** → copy the `mongodb+srv://...` string, put the password
+   in place of `<db_password>` and add the database name **`/robotica`** right after `.mongodb.net`:
+
+   ```text
+   mongodb+srv://robotica:<password>@cluster0.abcde.mongodb.net/robotica?retryWrites=true&w=majority&appName=Cluster0
+   ```
+
+   `mongodb+srv://` URIs work out of the box: PyMongo 4 depends on `dnspython`, which resolves the
+   SRV record. Without `/robotica` the API falls back to a database named `robotica` anyway.
+
+**2. Render (free web service)**
+
+1. Sign up at [render.com](https://render.com) with GitHub and fork or connect this repository.
+2. **New** → **Blueprint** → select the repository → Render reads `render.yaml` (Docker web service,
+   plan *free*, region Oregon, health check on `/health`).
+3. Paste the Atlas URI into **`MONGO_URI`** when asked → **Apply**. The other variables come from
+   the Blueprint: `SEED_ON_START=true`, `CORS_ORIGINS=https://kauan-v-marques.github.io`,
+   `LOG_LEVEL=INFO`.
+4. Wait for the first deploy to turn **Live**, then open `https://<service>.onrender.com/health`
+   (it should say `"database": "ok"`) and `https://<service>.onrender.com/api/events`.
+
+There is no shell on the free plan, so **`SEED_ON_START=true`** loads the fictional sample
+competition on startup, **only while the database is empty**: a marker document with a unique `_id`
+makes exactly one of the two gunicorn workers seed, and once there is data (sample or real) restarts
+and redeploys leave it untouched. Set it to `false` if you do not want the sample data.
+
+**3. Open the ranking with the live API**
+
+```text
+https://kauan-v-marques.github.io/ranking-robotica-web/?api=https://<service>.onrender.com
+```
+
+**Cold start:** free Render services sleep after 15 minutes without traffic and take about
+50 seconds to wake up on the next request. The dashboard shows a *waking up the server* message and
+keeps retrying for up to 90 seconds before giving up; after that, everything answers at normal
+speed. If you fork the dashboard to another domain, add that origin to `CORS_ORIGINS`
+(comma-separated).
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -277,6 +332,8 @@ already includes it. Run `make` with no arguments to list every target (`lint`, 
 | `MONGO_URI` | `mongodb://localhost:27017/robotica` | Connection string (database name included) |
 | `CORS_ORIGINS` | `*` | `*` or a comma-separated list of origins allowed on `/api/*` |
 | `LOG_LEVEL` | `INFO` | Log level of the `robotica` loggers |
+| `SEED_ON_START` | `false` | `true` loads the sample competition at startup, only into an empty database |
+| `PORT` | `8000` | Port gunicorn binds to inside the container (Render sets its own) |
 | `TEST_MONGO_URI` | `mongodb://localhost:27017` | Server used by the test suite |
 
 See [`.env.example`](.env.example).
@@ -290,7 +347,7 @@ make coverage       # with a coverage report
 make lint           # ruff check + ruff format --check, same as CI
 ```
 
-141 **pytest** tests, ~99% line coverage:
+159 **pytest** tests, ~99% line coverage:
 
 - **Unit** (no database): Pydantic models (weight limit per category, event dates, score and time
   ranges), tie handling in the standings, the structure of the aggregation pipelines, the Elo engine
@@ -300,14 +357,17 @@ make lint           # ruff check + ruff format --check, same as CI
   rules, matches across categories, points table with tie-breaks, full ties, line-follower ranking
   ignoring invalid runs, career stats, event statistics (median/p90/std dev), team leaderboard,
   ratings and rating history, head-to-head, exports, pagination headers and every filter, request
-  ids, `/metrics`, seed data, CORS, JSON error handlers (400, 404, 405, 409, 422, 503, 500) and
+  ids, `/metrics`, seed data, opt-in auto-seed (empty database only, exactly once under concurrent
+  workers), CORS, JSON error handlers (400, 404, 405, 409, 422, 503, 500) and
   `/health`
 - **Contract**: the OpenAPI document must list exactly the routes the app exposes
 
 GitHub Actions runs ruff, the test suite on **Python 3.11, 3.12 and 3.13** against a MongoDB 8.0
 service (failing under 90% coverage), validates `docker-compose.yml`, builds the Docker image with
 layer caching and smoke-tests the container until its healthcheck reports `healthy`, then seeds it
-and checks the statistics, ratings, CSV and Parquet exports and `/metrics` end to end.
+and checks the statistics, ratings, CSV and Parquet exports and `/metrics` end to end. A second
+container runs the Render setup (`PORT=10000`, `SEED_ON_START=true`) and must come up healthy with
+exactly one sample event, also after a restart.
 
 ## Project structure
 
@@ -325,11 +385,12 @@ robotica-api-flask/
 │   ├── json_provider.py    # ObjectId/date serialization, _id -> id
 │   ├── models.py           # categories and Pydantic input models
 │   ├── stats.py            # aggregation pipelines and tie-aware positions
-│   ├── seed.py             # `flask seed` sample competition (fictional)
+│   ├── seed.py             # `flask seed` sample competition (fictional) + SEED_ON_START
 │   ├── openapi.yaml        # OpenAPI 3 contract
 │   └── routes/             # robots, events (matches + runs), ranking, analytics
 ├── tests/                  # unit, integration and contract tests
-├── Dockerfile              # gunicorn, non-root user, HEALTHCHECK
+├── Dockerfile              # gunicorn on $PORT (8000 by default), non-root user, HEALTHCHECK
+├── render.yaml             # Render Blueprint (free plan) for the live demo
 ├── docker-compose.yml      # MongoDB + API with healthchecks
 ├── Makefile                # dev shortcuts
 └── .github/workflows/ci.yml
@@ -355,9 +416,14 @@ MongoDB** com pipelines de agregação.
   rating Elo com histórico, confronto direto e exportação CSV / Parquet
 - Paginação e filtros nas listagens, `X-Request-ID` para rastrear requisições e métricas Prometheus
   em `/metrics`
-- 141 testes com pytest (unidade, integração com MongoDB real e contrato OpenAPI), ruff, CI com
+- 159 testes com pytest (unidade, integração com MongoDB real e contrato OpenAPI), ruff, CI com
   Python 3.11 a 3.13 e build + smoke test da imagem Docker
 
 Para rodar: `docker compose up --build -d` e `docker compose exec api flask --app robotica seed`.
+
+Deploy gratuito: cluster M0 no MongoDB Atlas (usuário do banco + acesso `0.0.0.0/0`, URI
+`mongodb+srv://.../robotica`) e, no Render, **New → Blueprint** com este repositório colando a URI em
+`MONGO_URI`. Com `SEED_ON_START=true` a competição de exemplo é carregada só se o banco estiver vazio.
+Passo a passo em [Deploy for free](#deploy-for-free-render--mongodb-atlas).
 
 </details>
