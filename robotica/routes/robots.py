@@ -1,5 +1,6 @@
 """Robot registry and career statistics."""
 
+import re
 from datetime import UTC, datetime
 
 from flask import Blueprint, request
@@ -10,6 +11,7 @@ from robotica.errors import BusinessRule, NotFound
 from robotica.http import json_body
 from robotica.json_provider import to_api
 from robotica.models import CATEGORIES, RobotIn, RobotPatch, require_category
+from robotica.pagination import Page, paginated
 from robotica.stats import robot_stats_pipeline
 
 bp = Blueprint("robots", __name__, url_prefix="/api/robots")
@@ -33,15 +35,27 @@ def check_weight(category: str, weight_g: int) -> None:
 
 
 @bp.get("")
-def list_robots() -> list[dict]:
-    """List robots sorted by team and name, optionally filtered by ``category`` and ``team``."""
+def list_robots():
+    """List robots sorted by team and name.
+
+    Filters: ``category``, ``team`` (exact) and ``q`` (case-insensitive search in name or team).
+    Paging: ``limit``/``offset``, with ``X-Total-Count`` and ``Link`` response headers.
+    """
     query: dict = {}
     if category := request.args.get("category"):
         query["category"] = require_category(category)
     if team := request.args.get("team"):
         query["team"] = team.strip()
-    robots = get_db().robots.find(query).sort([("team", 1), ("name", 1)])
-    return [to_api(r) for r in robots]
+    if search := request.args.get("q", "").strip():
+        pattern = {"$regex": re.escape(search), "$options": "i"}
+        query["$or"] = [{"name": pattern}, {"team": pattern}]
+
+    page = Page.from_request()
+    database = get_db()
+    cursor = database.robots.find(query).sort([("team", 1), ("name", 1)]).skip(page.offset)
+    if page.limit is not None:
+        cursor = cursor.limit(page.limit)
+    return paginated([to_api(r) for r in cursor], database.robots.count_documents(query), page)
 
 
 @bp.get("/categories")

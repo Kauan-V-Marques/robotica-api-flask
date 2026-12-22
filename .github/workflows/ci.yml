@@ -112,3 +112,15 @@ jobs:
           docker logs api
           curl --fail --silent http://localhost:8000/health
           curl --fail --silent --output /dev/null http://localhost:8000/api/openapi.yaml
+
+      - name: Smoke test analytics, exports and metrics on the sample data
+        run: |
+          docker exec api flask --app robotica seed
+          event=$(curl --fail --silent http://localhost:8000/api/events | python3 -c "import json, sys; print(json.load(sys.stdin)[0]['id'])")
+          curl --fail --silent "http://localhost:8000/api/events/$event/stats" | python3 -m json.tool
+          curl --fail --silent "http://localhost:8000/api/ratings?category=sumo_3kg" | python3 -m json.tool
+          curl --fail --silent --dump-header - --output matches.csv "http://localhost:8000/api/events/$event/export/matches"
+          test "$(wc -l < matches.csv)" -eq 11
+          curl --fail --silent --output runs.parquet "http://localhost:8000/api/events/$event/export/runs?format=parquet"
+          head -c 4 runs.parquet | grep -q PAR1
+          curl --fail --silent http://localhost:8000/metrics | grep -E '^(robotica_database_up 1|http_requests_total)'

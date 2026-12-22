@@ -18,6 +18,7 @@ CATEGORIES: dict[str, dict] = {
 
 Category = Literal["sumo_3kg", "sumo_500g", "sumo_100g", "seguidor_de_linha"]
 Round = Literal["classificatoria", "oitavas", "quartas", "semifinal", "final"]
+ROUNDS: tuple[str, ...] = Round.__args__
 
 
 def require_category(value: str) -> str:

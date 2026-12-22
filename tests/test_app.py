@@ -46,10 +46,14 @@ def test_unexpected_errors_become_json_500_without_traceback(app):
 
     app.add_url_rule("/api/_boom", view_func=boom)
 
-    response = app.test_client().get("/api/_boom")
+    response = app.test_client().get("/api/_boom", headers={"X-Request-ID": "trace-boom-0001"})
 
     assert response.status_code == 500
-    assert response.get_json() == {"error": "Erro interno do servidor.", "status": 500}
+    assert response.get_json() == {
+        "error": "Erro interno do servidor.",
+        "status": 500,
+        "request_id": "trace-boom-0001",
+    }
 
 
 def test_unknown_route_and_method_return_json(client):

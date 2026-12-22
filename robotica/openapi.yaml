@@ -1,12 +1,17 @@
 openapi: 3.0.3
 info:
   title: Robotics Competition API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Robots by weight class, sumo matches, line-follower timed runs and rankings
     computed with MongoDB aggregation pipelines.
 
-    Every error uses the same JSON body: `{"error": "...", "status": 400, "details": ...}`.
+    Every error uses the same JSON body:
+    `{"error": "...", "status": 400, "details": ..., "request_id": "..."}`.
+
+    List endpoints return plain arrays and accept `limit`/`offset`; the total number of matching
+    records comes in the `X-Total-Count` header and neighbouring pages in `Link`. Every response
+    carries `X-Request-ID` (the caller's value when provided).
   license:
     name: MIT
 servers:
@@ -15,6 +20,7 @@ tags:
   - name: robots
   - name: events
   - name: ranking
+  - name: analytics
   - name: ops
 
 paths:
@@ -33,6 +39,20 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
+
+  /metrics:
+    get:
+      tags: [ops]
+      summary: Prometheus metrics
+      description: |
+        Request counters (`http_requests_total`), latency histogram
+        (`http_request_duration_seconds`) labelled by route template, `robotica_database_up` and
+        estimated document counts per collection (`robotica_documents`).
+      responses:
+        "200":
+          description: Prometheus text exposition format 0.0.4
+          content:
+            text/plain: {}
 
   /api/openapi.yaml:
     get:
@@ -66,9 +86,18 @@ paths:
         - name: team
           in: query
           schema: { type: string }
+        - name: q
+          in: query
+          description: Case-insensitive search in the robot name or team
+          schema: { type: string }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
       responses:
         "200":
           description: Robots
+          headers:
+            X-Total-Count: { $ref: "#/components/headers/XTotalCount" }
+            Link: { $ref: "#/components/headers/Link" }
           content:
             application/json:
               schema:
@@ -153,14 +182,33 @@ paths:
     get:
       tags: [events]
       summary: List events (most recent first)
+      parameters:
+        - name: city
+          in: query
+          description: Case-insensitive substring of the city
+          schema: { type: string }
+        - name: from
+          in: query
+          description: Only events starting on or after this date
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          description: Only events starting on or before this date
+          schema: { type: string, format: date }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
       responses:
         "200":
           description: Events
+          headers:
+            X-Total-Count: { $ref: "#/components/headers/XTotalCount" }
+            Link: { $ref: "#/components/headers/Link" }
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Event" }
+        "400": { $ref: "#/components/responses/BadRequest" }
     post:
       tags: [events]
       summary: Create an event
@@ -212,9 +260,21 @@ paths:
       summary: Matches in play order, with robot names
       parameters:
         - { $ref: "#/components/parameters/CategoryFilter" }
+        - name: round
+          in: query
+          schema: { type: string, enum: [classificatoria, oitavas, quartas, semifinal, final] }
+        - name: robot_id
+          in: query
+          description: Matches where this robot fought on either side
+          schema: { type: string }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
       responses:
         "200":
           description: Matches
+          headers:
+            X-Total-Count: { $ref: "#/components/headers/XTotalCount" }
+            Link: { $ref: "#/components/headers/Link" }
           content:
             application/json:
               schema:
@@ -250,14 +310,23 @@ paths:
         - name: robot_id
           in: query
           schema: { type: string }
+        - name: valid
+          in: query
+          schema: { type: boolean }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
       responses:
         "200":
           description: Runs
+          headers:
+            X-Total-Count: { $ref: "#/components/headers/XTotalCount" }
+            Link: { $ref: "#/components/headers/Link" }
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Run" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [events]
@@ -301,8 +370,157 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/events/{event_id}/stats:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+    get:
+      tags: [analytics]
+      summary: Descriptive statistics of an event, per category
+      description: |
+        Match categories: draw and shutout rates, average rounds per match and a per-round
+        breakdown (one `$facet` aggregation). Time categories: valid-run rate and the distribution
+        of valid lap times (best, worst, mean, median, p90, standard deviation).
+      responses:
+        "200":
+          description: Event statistics
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventStats" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/events/{event_id}/export/{dataset}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - name: dataset
+        in: path
+        required: true
+        schema: { type: string, enum: [matches, runs, ranking] }
+    get:
+      tags: [analytics]
+      summary: Download matches, runs or a ranking as CSV or Parquet
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [csv, parquet], default: csv }
+        - name: category
+          in: query
+          description: Filters matches/runs; required for `ranking`
+          schema: { $ref: "#/components/schemas/CategoryCode" }
+      responses:
+        "200":
+          description: "File download (`Content-Disposition: attachment`)"
+          headers:
+            X-Row-Count:
+              description: Number of data rows in the file
+              schema: { type: integer }
+          content:
+            text/csv: {}
+            application/vnd.apache.parquet: {}
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/teams/leaderboard:
+    get:
+      tags: [analytics]
+      summary: Teams ranked by the points their robots earned
+      parameters:
+        - name: event_id
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          description: A match-based category
+          schema: { $ref: "#/components/schemas/CategoryCode" }
+      responses:
+        "200":
+          description: Team leaderboard
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamLeaderboard" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/BusinessRule" }
+
+  /api/ratings:
+    get:
+      tags: [analytics]
+      summary: Elo ratings of a match category
+      description: |
+        Replays every match of the category in chronological order (start 1500, K = 32).
+        Unlike the points table, ratings carry strength across events and reward beating
+        strong opponents.
+      parameters:
+        - name: category
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/CategoryCode" }
+        - name: event_id
+          in: query
+          description: Restrict the replay to one event
+          schema: { type: string }
+      responses:
+        "200":
+          description: Ratings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ratings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/BusinessRule" }
+
+  /api/robots/{robot_id}/rating-history:
+    parameters:
+      - { $ref: "#/components/parameters/RobotId" }
+    get:
+      tags: [analytics]
+      summary: Elo rating before and after each match of a robot
+      responses:
+        "200":
+          description: Rating history (chronological)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RatingHistory" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/BusinessRule" }
+
+  /api/robots/{robot_id}/head-to-head/{opponent_id}:
+    parameters:
+      - { $ref: "#/components/parameters/RobotId" }
+      - name: opponent_id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [analytics]
+      summary: Every match between two robots, from the first robot's point of view
+      responses:
+        "200":
+          description: Head-to-head record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HeadToHead" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 components:
+  headers:
+    XTotalCount:
+      description: Records matching the filters, ignoring limit/offset
+      schema: { type: integer }
+    Link:
+      description: RFC 8288 links to the next/previous page when `limit` is set
+      schema: { type: string }
+
   parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size (all records when omitted)
+      schema: { type: integer, minimum: 1, maximum: 500 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
     RobotId:
       name: robot_id
       in: path
@@ -348,6 +566,7 @@ components:
         error: { type: string }
         status: { type: integer }
         details: {}
+        request_id: { type: string, description: "Same value as the X-Request-ID response header" }
     Health:
       type: object
       properties:
@@ -487,3 +706,134 @@ components:
               best_ms: { type: integer, description: "Time categories only" }
               average_ms: { type: integer }
               valid_runs: { type: integer }
+    EventStats:
+      type: object
+      properties:
+        event:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+        totals:
+          type: object
+          properties:
+            matches: { type: integer }
+            runs: { type: integer }
+            categories: { type: integer }
+        categories:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              name: { type: string }
+              mode: { type: string, enum: [partidas, tempo] }
+              robots: { type: integer }
+              matches: { type: integer }
+              draws: { type: integer }
+              draw_rate: { type: number }
+              shutouts: { type: integer }
+              shutout_rate: { type: number }
+              rounds: { type: integer }
+              avg_rounds_per_match: { type: number }
+              first_match_at: { type: string, format: date-time }
+              last_match_at: { type: string, format: date-time }
+              by_round:
+                type: object
+                additionalProperties: { type: integer }
+              runs: { type: integer }
+              valid_runs: { type: integer }
+              valid_rate: { type: number }
+              best_ms: { type: integer, nullable: true }
+              worst_ms: { type: integer, nullable: true }
+              mean_ms: { type: number, nullable: true }
+              median_ms: { type: number, nullable: true }
+              p90_ms: { type: number, nullable: true }
+              stddev_ms: { type: number, nullable: true }
+    TeamLeaderboard:
+      type: object
+      properties:
+        event: { type: object, nullable: true }
+        category: { type: string, nullable: true }
+        leaderboard:
+          type: array
+          items:
+            type: object
+            properties:
+              position: { type: integer }
+              team: { type: string }
+              robots: { type: integer }
+              points: { type: integer }
+              played: { type: integer }
+              wins: { type: integer }
+              draws: { type: integer }
+              losses: { type: integer }
+              rounds_for: { type: integer }
+              rounds_against: { type: integer }
+              round_diff: { type: integer }
+              win_rate: { type: number }
+    Ratings:
+      type: object
+      properties:
+        category: { $ref: "#/components/schemas/Category" }
+        event: { type: object, nullable: true }
+        ratings:
+          type: array
+          items:
+            type: object
+            properties:
+              position: { type: integer }
+              robot_id: { type: string }
+              robot: { type: string }
+              team: { type: string }
+              rating: { type: number }
+              peak: { type: number }
+              played: { type: integer }
+              wins: { type: integer }
+              draws: { type: integer }
+              losses: { type: integer }
+              last_delta: { type: number }
+    RatingHistory:
+      type: object
+      properties:
+        robot: { $ref: "#/components/schemas/Robot" }
+        rating: { type: number, nullable: true }
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              match_id: { type: string }
+              played_at: { type: string, format: date-time }
+              opponent_id: { type: string }
+              opponent: { type: string }
+              opponent_rating: { type: number }
+              result: { type: string, enum: [win, draw, loss] }
+              rating_before: { type: number }
+              rating_after: { type: number }
+              delta: { type: number }
+    HeadToHead:
+      type: object
+      properties:
+        robot: { $ref: "#/components/schemas/Robot" }
+        opponent: { $ref: "#/components/schemas/Robot" }
+        record:
+          type: object
+          properties:
+            played: { type: integer }
+            wins: { type: integer }
+            draws: { type: integer }
+            losses: { type: integer }
+            rounds_for: { type: integer }
+            rounds_against: { type: integer }
+        matches:
+          type: array
+          items:
+            type: object
+            properties:
+              match_id: { type: string }
+              event_id: { type: string }
+              event: { type: string }
+              round: { type: string }
+              score: { type: string, example: "2-1" }
+              result: { type: string, enum: [win, draw, loss] }
+              played_at: { type: string, format: date-time }

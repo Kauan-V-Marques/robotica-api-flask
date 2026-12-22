@@ -1,14 +1,16 @@
 """Events, sumo matches and line-follower timed runs."""
 
+import re
 from datetime import UTC, date, datetime, time
 
 from flask import Blueprint, request
 
 from robotica.db import get_db, object_id
-from robotica.errors import BusinessRule, NotFound
+from robotica.errors import ApiError, BusinessRule, NotFound
 from robotica.http import json_body
 from robotica.json_provider import to_api
-from robotica.models import CATEGORIES, EventIn, MatchIn, RunIn, require_category
+from robotica.models import CATEGORIES, ROUNDS, EventIn, MatchIn, RunIn, require_category
+from robotica.pagination import Page, bool_arg, paginated
 from robotica.routes.robots import find_robot
 
 bp = Blueprint("events", __name__, url_prefix="/api/events")
@@ -34,10 +36,46 @@ def find_event(event_id: str) -> dict:
     return event
 
 
+def _date_arg(name: str) -> datetime | None:
+    raw = request.args.get(name)
+    if not raw:
+        return None
+    try:
+        return _as_datetime(date.fromisoformat(raw))
+    except ValueError:
+        raise ApiError(f"O parâmetro '{name}' precisa ser uma data no formato AAAA-MM-DD.") from None
+
+
+def _paged_aggregate(collection, query: dict, sort: dict, tail: list[dict], page: Page):
+    """Run ``$match -> $sort -> $skip/$limit -> tail`` (lookups only touch the returned page)."""
+    pipeline = [{"$match": query}, {"$sort": sort}, *page.stages(), *tail]
+    return list(collection.aggregate(pipeline)), collection.count_documents(query)
+
+
 @bp.get("")
-def list_events() -> list[dict]:
-    """Events, most recent first."""
-    return [_event_to_api(e) for e in get_db().events.find().sort("start_date", -1)]
+def list_events():
+    """Events, most recent first.
+
+    Filters: ``city`` (case-insensitive substring) and ``from``/``to`` (ISO dates, applied to
+    ``start_date``). Paging: ``limit``/``offset``.
+    """
+    query: dict = {}
+    if city := request.args.get("city", "").strip():
+        query["city"] = {"$regex": re.escape(city), "$options": "i"}
+    start_range = {}
+    if (since := _date_arg("from")) is not None:
+        start_range["$gte"] = since
+    if (until := _date_arg("to")) is not None:
+        start_range["$lte"] = until
+    if start_range:
+        query["start_date"] = start_range
+
+    page = Page.from_request()
+    database = get_db()
+    cursor = database.events.find(query).sort([("start_date", -1), ("_id", -1)]).skip(page.offset)
+    if page.limit is not None:
+        cursor = cursor.limit(page.limit)
+    return paginated([_event_to_api(e) for e in cursor], database.events.count_documents(query), page)
 
 
 @bp.post("")
@@ -101,15 +139,23 @@ def create_match(event_id: str):
 
 
 @bp.get("/<event_id>/matches")
-def list_matches(event_id: str) -> list[dict]:
-    """Matches in the order they were played, with both robot names resolved."""
+def list_matches(event_id: str):
+    """Matches in the order they were played, with both robot names resolved.
+
+    Filters: ``category``, ``round`` and ``robot_id`` (either side). Paging: ``limit``/``offset``.
+    """
     event = find_event(event_id)
-    query = {"event_id": event["_id"]}
+    query: dict = {"event_id": event["_id"]}
     if category := request.args.get("category"):
         query["category"] = require_category(category)
-    pipeline = [
-        {"$match": query},
-        {"$sort": {"played_at": 1, "_id": 1}},
+    if round_name := request.args.get("round"):
+        if round_name not in ROUNDS:
+            raise ApiError("Informe uma fase válida.", {"allowed": list(ROUNDS)})
+        query["round"] = round_name
+    if robot_id := request.args.get("robot_id"):
+        robot = find_robot(robot_id)["_id"]
+        query["$or"] = [{"robot_a": robot}, {"robot_b": robot}]
+    tail = [
         {"$lookup": {"from": "robots", "localField": "robot_a", "foreignField": "_id", "as": "a"}},
         {"$lookup": {"from": "robots", "localField": "robot_b", "foreignField": "_id", "as": "b"}},
         {
@@ -120,7 +166,9 @@ def list_matches(event_id: str) -> list[dict]:
         },
         {"$project": {"a": 0, "b": 0}},
     ]
-    return [to_api(m) for m in get_db().matches.aggregate(pipeline)]
+    page = Page.from_request()
+    rows, total = _paged_aggregate(get_db().matches, query, {"played_at": 1, "_id": 1}, tail, page)
+    return paginated([to_api(m) for m in rows], total, page)
 
 
 @bp.post("/<event_id>/runs")
@@ -145,17 +193,22 @@ def create_run(event_id: str):
 
 
 @bp.get("/<event_id>/runs")
-def list_runs(event_id: str) -> list[dict]:
-    """Timed runs in the order they happened, optionally filtered by ``robot_id``."""
+def list_runs(event_id: str):
+    """Timed runs in the order they happened.
+
+    Filters: ``robot_id`` and ``valid`` (``true``/``false``). Paging: ``limit``/``offset``.
+    """
     event = find_event(event_id)
     query: dict = {"event_id": event["_id"]}
     if robot_id := request.args.get("robot_id"):
         query["robot_id"] = find_robot(robot_id)["_id"]
-    pipeline = [
-        {"$match": query},
-        {"$sort": {"run_at": 1, "_id": 1}},
+    if (valid := bool_arg("valid")) is not None:
+        query["valid"] = valid
+    tail = [
         {"$lookup": {"from": "robots", "localField": "robot_id", "foreignField": "_id", "as": "robot"}},
         {"$addFields": {"robot_name": {"$first": "$robot.name"}}},
         {"$project": {"robot": 0}},
     ]
-    return [to_api(r) for r in get_db().runs.aggregate(pipeline)]
+    page = Page.from_request()
+    rows, total = _paged_aggregate(get_db().runs, query, {"run_at": 1, "_id": 1}, tail, page)
+    return paginated([to_api(r) for r in rows], total, page)

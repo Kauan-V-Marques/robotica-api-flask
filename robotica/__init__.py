@@ -8,13 +8,13 @@ from flask import Flask, Response
 from flask_cors import CORS
 from pymongo.errors import PyMongoError
 
-from robotica import db
+from robotica import db, observability
 from robotica.errors import register_error_handlers
 from robotica.json_provider import MongoJSONProvider
-from robotica.routes import events, ranking, robots
+from robotica.routes import analytics, events, ranking, robots
 from robotica.seed import register_seed_command
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 log = logging.getLogger("robotica")
 
@@ -55,15 +55,21 @@ def create_app(config: dict | None = None) -> Flask:
     _configure_logging(app.config["LOG_LEVEL"])
 
     # The web dashboard reads the API from another origin
-    CORS(app, resources={r"/api/*": {"origins": _cors_origins(app.config["CORS_ORIGINS"])}})
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": _cors_origins(app.config["CORS_ORIGINS"])}},
+        expose_headers=["X-Total-Count", "Link", "X-Request-ID", "Content-Disposition", "X-Row-Count"],
+    )
 
     db.init_app(app)
+    observability.init_app(app, __version__)
     register_error_handlers(app)
     register_seed_command(app)
 
     app.register_blueprint(robots.bp)
     app.register_blueprint(events.bp)
     app.register_blueprint(ranking.bp)
+    app.register_blueprint(analytics.bp)
 
     @app.get("/health")
     def health():

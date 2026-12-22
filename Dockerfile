@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY robotica ./robotica
-RUN pip install --no-cache-dir ".[server]" \
+RUN pip install --no-cache-dir ".[server,export]" \
     && useradd --create-home app
 
 USER app

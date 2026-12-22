@@ -26,7 +26,7 @@ test: ## Run every test (needs MongoDB on TEST_MONGO_URI)
 	$(BIN)/pytest
 
 test-unit: ## Run only the database-free unit tests
-	$(BIN)/pytest tests/test_models.py tests/test_stats.py
+	$(BIN)/pytest tests/test_models.py tests/test_stats.py tests/test_ratings.py
 
 coverage: ## Run the tests with a coverage report
 	$(BIN)/pytest --cov --cov-report=term-missing

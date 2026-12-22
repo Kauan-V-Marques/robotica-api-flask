@@ -2,13 +2,15 @@
 
 Every error body has the same shape::
 
-    {"error": "<message>", "status": <http status>, "details": <optional>}
+    {"error": "<message>", "status": <http status>, "details": <optional>, "request_id": "<id>"}
+
+``request_id`` echoes the ``X-Request-ID`` header so a user can quote it when reporting a problem.
 """
 
 import logging
 from typing import Any
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 from pydantic import ValidationError
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from werkzeug.exceptions import HTTPException
@@ -45,6 +47,8 @@ def _body(message: str, status: int, details: Any = None) -> tuple[Response, int
     body: dict[str, Any] = {"error": message, "status": status}
     if details is not None:
         body["details"] = details
+    if request_id := g.get("request_id"):
+        body["request_id"] = request_id
     return jsonify(body), status
 
 
@@ -68,7 +72,13 @@ def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(PyMongoError)
     def database_error(error: PyMongoError):
         # Connection lost, server selection timeout, etc.: the client may retry later
-        log.error("database error on %s %s: %s", request.method, request.path, error)
+        log.error(
+            "database error on %s %s (request_id=%s): %s",
+            request.method,
+            request.path,
+            g.get("request_id"),
+            error,
+        )
         return _body("Banco de dados indisponível no momento.", 503)
 
     @app.errorhandler(HTTPException)
@@ -78,5 +88,11 @@ def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(Exception)
     def unexpected(error: Exception):
         # Never leak a stack trace (or Flask's HTML page) to the client
-        log.exception("unhandled error on %s %s", request.method, request.path, exc_info=error)
+        log.exception(
+            "unhandled error on %s %s (request_id=%s)",
+            request.method,
+            request.path,
+            g.get("request_id"),
+            exc_info=error,
+        )
         return _body("Erro interno do servidor.", 500)
