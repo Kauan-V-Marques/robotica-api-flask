@@ -92,3 +92,63 @@ def test_career_stats_aggregate_all_matches(client, make_robot, play):
     assert (stats["wins"], stats["draws"], stats["losses"]) == (1, 1, 1)
     assert (stats["rounds_for"], stats["rounds_against"]) == (3, 4)
     assert stats["win_rate"] == 0.333
+
+
+def test_list_filters_by_team(client, make_robot):
+    alfa = make_robot(team="Equipe Alfa")
+    make_robot(team="Equipe Beta")
+
+    robots = client.get("/api/robots?team=Equipe Alfa").get_json()
+
+    assert [r["id"] for r in robots] == [alfa["id"]]
+
+
+def test_categories_endpoint_lists_every_category(client):
+    categories = client.get("/api/robots/categories").get_json()
+
+    assert {c["code"] for c in categories} == {"sumo_3kg", "sumo_500g", "sumo_100g", "seguidor_de_linha"}
+    assert all({"name", "max_weight_g", "mode"} <= set(c) for c in categories)
+
+
+def test_empty_patch_returns_robot_unchanged(client, make_robot):
+    robot = make_robot(name="Intacto")
+
+    response = client.patch(f"/api/robots/{robot['id']}", json={})
+
+    assert response.status_code == 200
+    assert response.get_json()["name"] == "Intacto"
+
+
+def test_patch_cannot_change_category(client, make_robot):
+    robot = make_robot()
+
+    response = client.patch(f"/api/robots/{robot['id']}", json={"category": "sumo_100g"})
+
+    assert response.status_code == 400
+    assert response.get_json()["details"][0]["field"] == "category"
+
+
+def test_rename_to_existing_name_in_team_is_a_conflict(client, make_robot):
+    make_robot(name="Original", team="Equipe Beta")
+    other = make_robot(name="Outro", team="Equipe Beta")
+
+    response = client.patch(f"/api/robots/{other['id']}", json={"name": "Original"})
+
+    assert response.status_code == 409
+
+
+def test_stats_of_robot_without_matches(client, make_robot):
+    robot = make_robot()
+
+    stats = client.get(f"/api/robots/{robot['id']}/stats").get_json()["stats"]
+
+    assert stats["played"] == 0
+    assert stats["win_rate"] is None
+
+
+def test_unknown_robot_returns_404_on_every_route(client):
+    missing = "64b7f0f0f0f0f0f0f0f0f0f0"
+
+    assert client.patch(f"/api/robots/{missing}", json={"weight_g": 10}).status_code == 404
+    assert client.delete(f"/api/robots/{missing}").status_code == 404
+    assert client.get(f"/api/robots/{missing}/stats").status_code == 404

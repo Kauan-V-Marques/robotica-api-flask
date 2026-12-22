@@ -1,4 +1,4 @@
-"""Conexão com o MongoDB e criação dos índices."""
+"""MongoDB connection and index management."""
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -10,6 +10,7 @@ from robotica.errors import NotFound
 
 
 def init_app(app: Flask) -> None:
+    """Create the client, store it in ``app.extensions`` and make sure the indexes exist."""
     client = MongoClient(app.config["MONGO_URI"], tz_aware=True, serverSelectionTimeoutMS=5000)
     app.extensions["mongo_client"] = client
     app.extensions["mongo_db"] = client.get_default_database(default="robotica")
@@ -17,10 +18,12 @@ def init_app(app: Flask) -> None:
 
 
 def get_db() -> Database:
+    """Database of the current application."""
     return current_app.extensions["mongo_db"]
 
 
 def ensure_indexes(database: Database) -> None:
+    """Idempotent: ``create_index`` is a no-op when the index already exists."""
     database.robots.create_index([("team", ASCENDING), ("name", ASCENDING)], unique=True)
     database.robots.create_index("category")
     database.matches.create_index([("event_id", ASCENDING), ("category", ASCENDING)])
@@ -31,7 +34,7 @@ def ensure_indexes(database: Database) -> None:
 
 
 def object_id(value: str, what: str = "Registro") -> ObjectId:
-    """Converte o id da URL; id malformado é tratado como não encontrado."""
+    """Convert an id taken from the URL; a malformed id is treated as "not found"."""
     try:
         return ObjectId(value)
     except (InvalidId, TypeError):

@@ -1,4 +1,4 @@
-"""Categorias e modelos de entrada validados com Pydantic."""
+"""Competition categories and Pydantic input models."""
 
 from datetime import date
 from typing import Literal
@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from robotica.errors import ApiError
 
-# Modo "partidas": confronto direto, vitória vale 3 pontos e empate 1 (sumô).
-# Modo "tempo": cada robô faz tomadas de tempo e vale a melhor (seguidor de linha).
+# "partidas" mode: head-to-head matches, 3 points per win and 1 per draw (sumo).
+# "tempo" mode: each robot does timed runs and the best valid one counts (line follower).
 CATEGORIES: dict[str, dict] = {
     "sumo_3kg": {"name": "Sumô 3 kg autônomo", "max_weight_g": 3000, "mode": "partidas"},
     "sumo_500g": {"name": "Mini sumô 500 g", "max_weight_g": 500, "mode": "partidas"},
@@ -21,13 +21,15 @@ Round = Literal["classificatoria", "oitavas", "quartas", "semifinal", "final"]
 
 
 def require_category(value: str) -> str:
-    """Valida o código de categoria recebido na query string."""
+    """Validate a category code received in the query string (400 with the allowed values)."""
     if value not in CATEGORIES:
         raise ApiError("Informe uma categoria válida.", {"allowed": list(CATEGORIES)})
     return value
 
 
 class StrictModel(BaseModel):
+    """Unknown fields are rejected and surrounding whitespace is stripped."""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
@@ -67,7 +69,7 @@ class MatchIn(StrictModel):
     robot_a: str
     robot_b: str
     round: Round = "classificatoria"
-    # Rounds vencidos por cada robô (sumô costuma ser melhor de 3)
+    # Rounds won by each robot (sumo is usually best of 3)
     score_a: int = Field(ge=0, le=3)
     score_b: int = Field(ge=0, le=3)
 

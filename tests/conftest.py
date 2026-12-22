@@ -1,6 +1,6 @@
-"""Cada sessão de testes usa um banco MongoDB próprio, apagado no final.
+"""Each test session uses its own MongoDB database, dropped at the end.
 
-Servidor: variável TEST_MONGO_URI (padrão: mongodb://localhost:27017).
+Server: TEST_MONGO_URI environment variable (default: mongodb://localhost:27017).
 """
 
 import os
@@ -21,9 +21,14 @@ def database_name():
     MongoClient(SERVER).drop_database(name)
 
 
+@pytest.fixture(scope="session")
+def mongo_uri(database_name):
+    return f"{SERVER.rstrip('/')}/{database_name}"
+
+
 @pytest.fixture()
-def app(database_name):
-    app = create_app({"TESTING": True, "MONGO_URI": f"{SERVER.rstrip('/')}/{database_name}"})
+def app(mongo_uri):
+    app = create_app({"TESTING": True, "MONGO_URI": mongo_uri})
     database = app.extensions["mongo_db"]
     for name in ("robots", "events", "matches", "runs"):
         database[name].delete_many({})

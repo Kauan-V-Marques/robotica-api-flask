@@ -154,3 +154,92 @@ def test_matches_listing_rejects_unknown_category(client, event):
 
     assert response.status_code == 400
     assert "sumo_3kg" in response.get_json()["details"]["allowed"]
+
+
+def test_events_are_listed_most_recent_first(client):
+    for name, start in [("Copa Antiga", "2025-03-01"), ("Copa Nova", "2026-09-01")]:
+        body = {"name": name, "city": "Sorocaba", "start_date": start, "end_date": start}
+        assert client.post("/api/events", json=body).status_code == 201
+
+    names = [e["name"] for e in client.get("/api/events").get_json()]
+
+    assert names == ["Copa Nova", "Copa Antiga"]
+
+
+def test_unknown_event_returns_404(client):
+    missing = "64b7f0f0f0f0f0f0f0f0f0f0"
+
+    assert client.get(f"/api/events/{missing}").status_code == 404
+    assert client.get(f"/api/events/{missing}/ranking?category=sumo_3kg").status_code == 404
+    assert client.get("/api/events/nao-e-um-id/matches").status_code == 404
+
+
+def test_match_with_unknown_robot_returns_404(client, event, make_robot):
+    robot = make_robot()
+
+    response = client.post(
+        f"/api/events/{event['id']}/matches",
+        json={"robot_a": robot["id"], "robot_b": "64b7f0f0f0f0f0f0f0f0f0f0", "score_a": 2, "score_b": 0},
+    )
+
+    assert response.status_code == 404
+
+
+def test_ranking_of_category_without_records_is_empty(client, event):
+    assert ranking(client, event, "sumo_100g") == []
+    assert ranking(client, event, "seguidor_de_linha") == []
+
+
+def test_matches_are_listed_in_play_order(client, event, make_robot, play):
+    a, b = make_robot(), make_robot()
+    first = play(a, b, 2, 0)
+    second = play(b, a, 2, 1, "final")
+
+    matches = client.get(f"/api/events/{event['id']}/matches?category=sumo_3kg").get_json()
+
+    assert [m["id"] for m in matches] == [first["id"], second["id"]]
+
+
+def test_runs_listing_includes_robot_names_and_filters_by_robot(client, event, make_robot):
+    cometa = make_robot("seguidor_de_linha", name="Cometa")
+    raio = make_robot("seguidor_de_linha", name="Raio")
+    for robot, time_ms in [(cometa, 18_000), (raio, 17_500), (cometa, 17_800)]:
+        client.post(f"/api/events/{event['id']}/runs", json={"robot_id": robot["id"], "time_ms": time_ms})
+
+    all_runs = client.get(f"/api/events/{event['id']}/runs").get_json()
+    only_cometa = client.get(f"/api/events/{event['id']}/runs?robot_id={cometa['id']}").get_json()
+
+    assert [(r["robot_name"], r["time_ms"]) for r in all_runs] == [
+        ("Cometa", 18_000),
+        ("Raio", 17_500),
+        ("Cometa", 17_800),
+    ]
+    assert [r["time_ms"] for r in only_cometa] == [18_000, 17_800]
+    assert client.get(f"/api/events/{event['id']}/runs?robot_id=64b7f0f0f0f0f0f0f0f0f0f0").status_code == 404
+
+
+def test_equal_best_times_share_the_position(client, event, make_robot):
+    a = make_robot("seguidor_de_linha", name="Alfa")
+    b = make_robot("seguidor_de_linha", name="Beta")
+    for robot in (a, b):
+        client.post(f"/api/events/{event['id']}/runs", json={"robot_id": robot["id"], "time_ms": 17_000})
+
+    table = ranking(client, event, "seguidor_de_linha")
+
+    assert [(r["robot"], r["position"]) for r in table] == [("Alfa", 1), ("Beta", 1)]
+
+
+def test_seed_is_idempotent_and_dates_records_inside_the_event(app):
+    runner = app.test_cli_runner()
+    runner.invoke(args=["seed"])
+    runner.invoke(args=["seed"])
+    database = app.extensions["mongo_db"]
+
+    event = database.events.find_one()
+    played = [m["played_at"] for m in database.matches.find()]
+
+    assert database.events.count_documents({}) == 1
+    assert database.matches.count_documents({}) == 10
+    assert database.runs.count_documents({}) == 8
+    assert all(event["start_date"] <= when <= event["end_date"] for when in played)
+    assert played == sorted(played)

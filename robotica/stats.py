@@ -1,8 +1,8 @@
-"""Pipelines de agregação do MongoDB usados no ranking e nas estatísticas."""
+"""MongoDB aggregation pipelines behind the rankings and robot statistics."""
 
 from bson import ObjectId
 
-# Cada partida vira dois "lados" (um por robô), com rounds a favor e contra.
+# Each match becomes two "sides" (one per robot) with rounds for and against.
 _SIDES = [
     {
         "$project": {
@@ -27,7 +27,7 @@ _TOTALS = {
 
 
 def matches_ranking_pipeline(event_id: ObjectId, category: str) -> list[dict]:
-    """Tabela de pontos: vitória 3, empate 1. Desempate por saldo de rounds e vitórias."""
+    """Points table: win 3, draw 1. Tie-break by round difference, then wins."""
     return [
         {"$match": {"event_id": event_id, "category": category}},
         *_SIDES,
@@ -40,10 +40,10 @@ def matches_ranking_pipeline(event_id: ObjectId, category: str) -> list[dict]:
         },
         {"$lookup": {"from": "robots", "localField": "_id", "foreignField": "_id", "as": "robot"}},
         {"$unwind": "$robot"},
-        # $rank aceita só uma chave de ordenação; a posição com desempate é calculada em assign_positions
+        # $rank accepts a single sort key, so the tie-broken position is computed in assign_positions
         {"$sort": {"points": -1, "round_diff": -1, "wins": -1, "robot.name": 1}},
         {
-            # $replaceWith mantém a ordem dos campos como escrita aqui
+            # $replaceWith keeps the field order written here
             "$replaceWith": {
                 "robot_id": "$_id",
                 "robot": "$robot.name",
@@ -65,7 +65,7 @@ TIEBREAK_KEYS = ("points", "round_diff", "wins")
 
 
 def assign_positions(rows: list[dict], keys: tuple[str, ...] = TIEBREAK_KEYS) -> list[dict]:
-    """Classificação "olímpica": empatados em todos os critérios dividem a posição (1, 1, 3...)."""
+    """Standard competition ranking: rows tied on every key share the position (1, 1, 3...)."""
     ranked: list[dict] = []
     previous = None
     for index, row in enumerate(rows, start=1):
@@ -77,7 +77,7 @@ def assign_positions(rows: list[dict], keys: tuple[str, ...] = TIEBREAK_KEYS) ->
 
 
 def time_ranking_pipeline(event_id: ObjectId, category: str) -> list[dict]:
-    """Seguidor de linha: vale a melhor tomada de tempo válida de cada robô."""
+    """Line follower: each robot's best valid run counts; equal best times share the position."""
     return [
         {"$match": {"event_id": event_id, "category": category, "valid": True}},
         {
@@ -107,7 +107,7 @@ def time_ranking_pipeline(event_id: ObjectId, category: str) -> list[dict]:
 
 
 def robot_stats_pipeline(robot_id: ObjectId) -> list[dict]:
-    """Totais de carreira de um robô em todas as competições."""
+    """Career totals of one robot across every event."""
     return [
         {"$match": {"$or": [{"robot_a": robot_id}, {"robot_b": robot_id}]}},
         *_SIDES,

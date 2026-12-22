@@ -1,4 +1,4 @@
-"""Serializa ObjectId e datas do MongoDB no JSON das respostas."""
+"""JSON serialization of MongoDB ObjectIds and dates."""
 
 from datetime import date, datetime
 
@@ -19,8 +19,7 @@ class MongoJSONProvider(DefaultJSONProvider):
 
 
 def to_api(document: dict | None) -> dict | None:
-    """Troca o _id do Mongo por id."""
+    """Rename Mongo's ``_id`` to ``id`` (keeping it as the first key)."""
     if document is None:
         return None
-    result = {"id": document["_id"], **{k: v for k, v in document.items() if k != "_id"}}
-    return result
+    return {"id": document["_id"], **{k: v for k, v in document.items() if k != "_id"}}

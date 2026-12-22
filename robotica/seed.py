@@ -1,7 +1,7 @@
-"""Carrega uma competição de exemplo (dados fictícios): flask --app robotica seed"""
+"""Load a sample competition (fictional data): ``flask --app robotica seed``."""
 
 import random
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 
 import click
 from flask import Flask
@@ -21,7 +21,7 @@ ROBOTS = [
     ("Coruja", "Equipe Gama", "seguidor_de_linha", 450),
 ]
 
-# (robô A, robô B, rounds A, rounds B, fase)
+# (robot A, robot B, rounds A, rounds B, round)
 MATCHES = [
     ("Tornado", "Rolo Compressor", 2, 1, "classificatoria"),
     ("Bigorna", "Muralha", 0, 2, "classificatoria"),
@@ -43,18 +43,22 @@ def _midnight(value: date) -> datetime:
 
 
 def load_sample_data() -> dict:
+    """Wipe the collections and insert one fictional event. Deterministic (fixed RNG seed)."""
     database = get_db()
     for name in ("robots", "events", "matches", "runs"):
         database[name].delete_many({})
 
+    start = _midnight(date(2026, 11, 14))
     event_id = database.events.insert_one(
         {
             "name": "Copa Sorocaba de Robotica 2026",
             "city": "Sorocaba, SP",
-            "start_date": _midnight(date(2026, 11, 14)),
+            "start_date": start,
             "end_date": _midnight(date(2026, 11, 15)),
         }
     ).inserted_id
+    # Matches and runs happen during the event, 10 minutes apart starting at 09:00 UTC
+    schedule = (start + timedelta(hours=9, minutes=10 * i) for i in range(1000))
 
     now = datetime.now(UTC)
     ids = {}
@@ -76,7 +80,7 @@ def load_sample_data() -> dict:
                 "score_a": score_a,
                 "score_b": score_b,
                 "winner": winner,
-                "played_at": now,
+                "played_at": next(schedule),
             }
         )
 
@@ -90,16 +94,17 @@ def load_sample_data() -> dict:
                     "robot_id": ids[name],
                     "time_ms": time_ms,
                     "valid": rng.random() > 0.1,
-                    "run_at": now,
+                    "run_at": next(schedule),
                 }
             )
 
-    return {"event_id": str(event_id), "robots": len(ROBOTS), "matches": len(MATCHES)}
+    runs = sum(len(times) for times in RUNS.values())
+    return {"event_id": str(event_id), "robots": len(ROBOTS), "matches": len(MATCHES), "runs": runs}
 
 
 def register_seed_command(app: Flask) -> None:
     @app.cli.command("seed")
     def seed():
-        """Apaga os dados e carrega a competição de exemplo."""
+        """Wipe the data and load the sample competition."""
         result = load_sample_data()
         click.echo(f"Competicao de exemplo criada: {result}")

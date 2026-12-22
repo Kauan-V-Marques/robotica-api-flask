@@ -1,4 +1,4 @@
-"""Classificação de uma categoria em uma competição."""
+"""Standings of one category in an event."""
 
 from flask import Blueprint, request
 
@@ -11,7 +11,8 @@ bp = Blueprint("ranking", __name__, url_prefix="/api/events")
 
 
 @bp.get("/<event_id>/ranking")
-def ranking(event_id: str):
+def ranking(event_id: str) -> dict:
+    """Points table (match categories) or best-lap table (time categories)."""
     event = find_event(event_id)
     category = require_category(request.args.get("category", ""))
 

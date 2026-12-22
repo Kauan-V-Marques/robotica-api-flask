@@ -1,9 +1,11 @@
-"""API de competições de robótica (Flask + MongoDB)."""
+"""Robotics competition API (Flask + MongoDB)."""
 
+import logging
 import os
 
 from flask import Flask
 from flask_cors import CORS
+from pymongo.errors import PyMongoError
 
 from robotica import db
 from robotica.errors import register_error_handlers
@@ -11,18 +13,48 @@ from robotica.json_provider import MongoJSONProvider
 from robotica.routes import events, ranking, robots
 from robotica.seed import register_seed_command
 
+__version__ = "1.1.0"
+
+log = logging.getLogger("robotica")
+
+
+def _cors_origins(raw: str) -> str | list[str]:
+    """Parse ``CORS_ORIGINS``: ``*`` or a comma-separated list of origins."""
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    if not origins or origins == ["*"]:
+        return "*"
+    return origins
+
+
+def _configure_logging(level: str) -> None:
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    log.setLevel(level.upper())
+
 
 def create_app(config: dict | None = None) -> Flask:
+    """Application factory.
+
+    Settings come from environment variables and can be overridden by ``config``
+    (used by the tests):
+
+    - ``MONGO_URI``: connection string, database name included
+    - ``CORS_ORIGINS``: ``*`` (default) or a comma-separated list of allowed origins
+    - ``LOG_LEVEL``: ``INFO`` by default
+    """
     app = Flask(__name__)
     app.json = MongoJSONProvider(app)
     app.config.update(
         MONGO_URI=os.environ.get("MONGO_URI", "mongodb://localhost:27017/robotica"),
+        CORS_ORIGINS=os.environ.get("CORS_ORIGINS", "*"),
+        LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO"),
     )
     if config:
         app.config.update(config)
 
-    # A API é pública e só de leitura para o painel web; liberar CORS em /api
-    CORS(app, resources={r"/api/*": {"origins": "*"}})
+    _configure_logging(app.config["LOG_LEVEL"])
+
+    # The web dashboard reads the API from another origin
+    CORS(app, resources={r"/api/*": {"origins": _cors_origins(app.config["CORS_ORIGINS"])}})
 
     db.init_app(app)
     register_error_handlers(app)
@@ -34,7 +66,12 @@ def create_app(config: dict | None = None) -> Flask:
 
     @app.get("/health")
     def health():
-        db.get_db().command("ping")
-        return {"status": "healthy"}
+        """Liveness + database check, used by Docker and the load balancer."""
+        try:
+            db.get_db().command("ping")
+        except PyMongoError as error:
+            log.warning("health check failed: %s", error)
+            return {"status": "unhealthy", "database": "unreachable", "version": __version__}, 503
+        return {"status": "healthy", "database": "ok", "version": __version__}
 
     return app

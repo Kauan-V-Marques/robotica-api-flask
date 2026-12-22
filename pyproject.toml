@@ -1,6 +1,6 @@
 [project]
 name = "robotica-api"
-version = "1.0.0"
+version = "1.1.0"
 description = "API de competicoes de robotica: robos, eventos, partidas, tomadas de tempo e ranking (Flask + MongoDB)"
 requires-python = ">=3.11"
 dependencies = [
